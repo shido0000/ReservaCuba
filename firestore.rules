@@ -1,0 +1,138 @@
+rules_version = '2';
+
+// ReservaCuba — Reglas de seguridad Firestore de referencia (Multi-Tenant + RBAC)
+// Diseñadas para aislar cada tenant bajo /tenants/{tenantId} utilizando custom claims
+// (request.auth.token.tenantId, request.auth.token.role, request.auth.token.branchIds).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Seguridad por defecto: denegar todo
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function sameTenant(tenantId) {
+      return isSignedIn() && request.auth.token.tenantId == tenantId;
+    }
+
+    function hasRole(tenantId, allowedRoles) {
+      return sameTenant(tenantId) && request.auth.token.role in allowedRoles;
+    }
+
+    function isOwner(tenantId) {
+      return hasRole(tenantId, ['owner']);
+    }
+
+    function isManagerOrOwner(tenantId) {
+      return hasRole(tenantId, ['owner', 'manager']);
+    }
+
+    function isStaffOrHigher(tenantId) {
+      return hasRole(tenantId, ['owner', 'manager', 'staff']);
+    }
+
+    function branchAllowed(tenantId, branchId) {
+      return isOwner(tenantId) || (
+        isStaffOrHigher(tenantId) &&
+        request.auth.token.branchIds is list &&
+        branchId in request.auth.token.branchIds
+      );
+    }
+
+    function isValidBookingCreate(data) {
+      return data.keys().hasAll([
+          'branchId', 'serviceId', 'resourceId', 'customerId',
+          'inicio', 'fin', 'estado', 'monto', 'moneda', 'holdExpira', 'creadoEn'
+        ]) &&
+        data.branchId is string && data.branchId.size() <= 128 &&
+        data.serviceId is string && data.serviceId.size() <= 128 &&
+        data.resourceId is string && data.resourceId.size() <= 128 &&
+        data.customerId is string && data.customerId.size() <= 128 &&
+        data.estado == 'pendiente' &&
+        data.monto is number && data.monto >= 0 &&
+        data.moneda in ['CUP', 'USD'] &&
+        data.inicio is timestamp &&
+        data.fin is timestamp &&
+        data.fin > data.inicio &&
+        data.holdExpira is timestamp &&
+        data.creadoEn == request.time;
+    }
+
+    // Resolución pública de tenant por slug (solo lectura de metadatos no sensibles)
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId);
+      allow list: if resource.data.estado == 'activo';
+      allow create: if isSignedIn() && request.resource.data.slug is string &&
+        request.resource.data.slug.matches('^[a-z0-9-]{3,30}$');
+      allow update: if isOwner(tenantId);
+      allow delete: if false;
+
+      // Configuración pública de marca
+      match /settings/branding {
+        allow get: if isValidId(tenantId);
+        allow write: if isOwner(tenantId);
+      }
+
+      // Reglas operativas visibles para el motor de reserva
+      match /settings/rules {
+        allow get: if isValidId(tenantId);
+        allow write: if isOwner(tenantId);
+      }
+
+      // Integraciones (credenciales sensibles deben residir solo en Cloud Functions/Secret Manager)
+      match /settings/integraciones {
+        allow get, write: if isOwner(tenantId);
+      }
+
+      match /branches/{branchId} {
+        allow get, list: if isValidId(tenantId);
+        allow create, update, delete: if isOwner(tenantId) && isValidId(branchId);
+      }
+
+      match /services/{serviceId} {
+        allow get, list: if isValidId(tenantId);
+        allow create, update, delete: if isManagerOrOwner(tenantId) && isValidId(serviceId);
+      }
+
+      match /resources/{resourceId} {
+        allow get, list: if isValidId(tenantId);
+        allow create, update, delete: if isManagerOrOwner(tenantId) && isValidId(resourceId);
+      }
+
+      match /availabilityRules/{ruleId} {
+        allow get, list: if isValidId(tenantId);
+        allow create, update, delete: if isManagerOrOwner(tenantId) && isValidId(ruleId);
+      }
+
+      // Datos PII de clientes: restringidos al equipo autenticado del mismo tenant
+      match /customers/{customerId} {
+        allow get, list: if isStaffOrHigher(tenantId);
+        allow create: if isValidId(customerId) &&
+          request.resource.data.nombre is string &&
+          request.resource.data.telefono is string &&
+          request.resource.data.email is string;
+        allow update: if isManagerOrOwner(tenantId) && isValidId(customerId);
+        allow delete: if isOwner(tenantId) && isValidId(customerId);
+      }
+
+      match /bookings/{bookingId} {
+        allow get: if isStaffOrHigher(tenantId) ||
+          (isValidId(bookingId) && resource.data.estado in ['pendiente', 'confirmada']);
+        allow list: if isStaffOrHigher(tenantId) && branchAllowed(tenantId, resource.data.branchId);
+        // Creación pública únicamente en estado 'pendiente' (la confirmación requiere servidor/pago o admin)
+        allow create: if isValidId(bookingId) && isValidBookingCreate(request.resource.data);
+        allow update: if isStaffOrHigher(tenantId) &&
+          branchAllowed(tenantId, resource.data.branchId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'pagoRef', 'actualizadoEn']);
+        allow delete: if false;
+      }
+    }
+  }
+}

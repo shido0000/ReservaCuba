@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Negocio registrado en ReservaCuba con subdominio y plan propio.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 3, "maxLength": 30, "pattern": "^[a-z0-9-]+$" },
+        "nombre": { "type": "string", "maxLength": 80 },
+        "plan": { "type": "string", "enum": ["basico", "profesional", "empresa"] },
+        "estado": { "type": "string", "enum": ["activo", "suspendido", "prueba"] },
+        "moneda": { "type": "string", "enum": ["CUP", "USD"] },
+        "zonaHoraria": { "type": "string" },
+        "creadoEn": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "nombre", "plan", "estado", "moneda", "zonaHoraria", "creadoEn"]
+    },
+    "BrandingSettings": {
+      "title": "BrandingSettings",
+      "description": "Identidad visual dinámica aplicada como variables CSS.",
+      "type": "object",
+      "properties": {
+        "logoUrl": { "type": "string", "maxLength": 300 },
+        "colorPrimario": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "colorSecundario": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "nombreComercial": { "type": "string", "maxLength": 80 },
+        "textoBienvenida": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "BookingRules": {
+      "title": "BookingRules",
+      "description": "Reglas de ventana, cancelación, buffer y retención de reservas.",
+      "type": "object",
+      "properties": {
+        "ventanaReservaDias": { "type": "integer" },
+        "cancelacionHoras": { "type": "integer" },
+        "bufferMin": { "type": "integer" },
+        "requierePago": { "type": "boolean" },
+        "holdMinutos": { "type": "integer" }
+      }
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Sucursal física de un tenant.",
+      "type": "object",
+      "properties": {
+        "nombre": { "type": "string", "maxLength": 80 },
+        "direccion": { "type": "string", "maxLength": 140 },
+        "telefono": { "type": "string", "maxLength": 24 },
+        "activa": { "type": "boolean" }
+      },
+      "required": ["nombre", "direccion", "telefono", "activa"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Servicio reservable global o por sucursal.",
+      "type": "object",
+      "properties": {
+        "nombre": { "type": "string", "maxLength": 80 },
+        "duracionMin": { "type": "integer" },
+        "precio": { "type": "number" },
+        "moneda": { "type": "string", "enum": ["CUP", "USD"] },
+        "branchId": { "type": "string" },
+        "activo": { "type": "boolean" }
+      },
+      "required": ["nombre", "duracionMin", "precio", "moneda", "activo"]
+    },
+    "Resource": {
+      "title": "Resource",
+      "description": "Recurso reservable asignado a una sucursal.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string" },
+        "tipo": { "type": "string", "enum": ["mesa", "profesional", "sala", "equipo"] },
+        "nombre": { "type": "string", "maxLength": 80 },
+        "capacidad": { "type": "integer" },
+        "activo": { "type": "boolean" }
+      },
+      "required": ["branchId", "tipo", "nombre", "capacidad", "activo"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Cliente compartido entre sucursales de un mismo tenant.",
+      "type": "object",
+      "properties": {
+        "nombre": { "type": "string", "maxLength": 80 },
+        "telefono": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "format": "email" }
+      },
+      "required": ["nombre", "telefono", "email"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Reserva ocupando [inicio, fin) con retención temporal holdExpira.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string" },
+        "serviceId": { "type": "string" },
+        "resourceId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "inicio": { "type": "string", "format": "date-time" },
+        "fin": { "type": "string", "format": "date-time" },
+        "estado": { "type": "string", "enum": ["pendiente", "confirmada", "cancelada", "completada"] },
+        "monto": { "type": "number" },
+        "moneda": { "type": "string", "enum": ["CUP", "USD"] },
+        "pagoRef": { "type": "string" },
+        "holdExpira": { "type": "string", "format": "date-time" },
+        "creadoEn": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "serviceId", "resourceId", "customerId", "inicio", "fin", "estado", "monto", "moneda", "holdExpira", "creadoEn"]
+    }
+  },
+  "firestore": {
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Documento raíz del negocio"
+    },
+    "/tenants/{tenantId}/settings/branding": {
+      "schema": { "$ref": "#/entities/BrandingSettings" },
+      "description": "Configuración visual dinámica"
+    },
+    "/tenants/{tenantId}/settings/rules": {
+      "schema": { "$ref": "#/entities/BookingRules" },
+      "description": "Reglas de agenda y retención"
+    },
+    "/tenants/{tenantId}/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Sucursales del negocio"
+    },
+    "/tenants/{tenantId}/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Servicios disponibles"
+    },
+    "/tenants/{tenantId}/resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/Resource" },
+      "description": "Recursos por sucursal"
+    },
+    "/tenants/{tenantId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Clientes compartidos del tenant"
+    },
+    "/tenants/{tenantId}/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Reservas con control de solapamiento"
+    }
+  }
+}
